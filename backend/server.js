@@ -10,10 +10,10 @@ const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors());
-app.use(express.json());
-
 // Pino HTTP logger middleware (har incoming request ko log karega)
 app.use(pinoHttp({ logger }));
+
+app.use(express.json());
 
 // Test Route (Health Check)
 app.get('/', (req, res) => {
