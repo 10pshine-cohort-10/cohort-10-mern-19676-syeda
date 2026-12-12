@@ -3,8 +3,8 @@ import { AuthPage } from './AuthPage';
 import { NotesPage } from './NotesPage';
 
 function AppContent() {
-  const { isAuthenticated, login, googleLogin } = useAuth();
-  return isAuthenticated ? <NotesPage /> : <AuthPage onLogin={login} onGoogle={googleLogin} />;
+  const { isAuthenticated, login, signup, googleLogin } = useAuth();
+  return isAuthenticated ? <NotesPage /> : <AuthPage onLogin={login} onSignup={signup} onGoogle={googleLogin} />;
 }
 
 export default function App() {

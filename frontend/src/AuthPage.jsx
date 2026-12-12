@@ -1,5 +1,6 @@
-﻿import { useEffect, useMemo, useState } from 'react';
+﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api';
+import { useDialogFocus } from './ui';
 
 function isEmail(value) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim()); }
 
@@ -40,7 +41,11 @@ function loadGoogleIdentityScript() {
     const existing = document.querySelector('script[data-google-identity]');
     if (existing) {
       existing.addEventListener('load', () => resolve(), { once: true });
-      existing.addEventListener('error', () => reject(new Error('Could not load Google sign-in.')), { once: true });
+      existing.addEventListener('error', () => {
+        existing.remove();
+        googleScriptPromise = null;
+        reject(new Error('Could not load Google sign-in.'));
+      }, { once: true });
       return;
     }
     const script = document.createElement('script');
@@ -50,6 +55,7 @@ function loadGoogleIdentityScript() {
     script.dataset.googleIdentity = 'true';
     script.onload = () => resolve();
     script.onerror = () => {
+      script.remove();
       googleScriptPromise = null;
       reject(new Error('Could not load Google sign-in. Check your connection and try again.'));
     };
@@ -62,7 +68,8 @@ function Icon({ children, className = 'h-5 w-5' }) {
   return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
 }
 
-function Field({ id, label, type = 'text', value, onChange, placeholder, autoComplete, icon, rightSlot, error, hint }) {
+function Field({ id, label, type = 'text', value, onChange, placeholder, autoComplete, icon, rightSlot, error, hint, required = false }) {
+  const errorId = `${id}-error`;
   return (
     <label className="block" htmlFor={id}>
       <span className="mb-1.5 block text-sm font-medium text-slate-700">{label}</span>
@@ -76,16 +83,21 @@ function Field({ id, label, type = 'text', value, onChange, placeholder, autoCom
           onChange={onChange}
           placeholder={placeholder}
           autoComplete={autoComplete}
+          required={required}
+          aria-required={required || undefined}
+          aria-invalid={!!error}
+          aria-describedby={error ? errorId : undefined}
+          aria-errormessage={error ? errorId : undefined}
           className={`w-full rounded-xl border bg-white py-2.5 pl-11 pr-12 text-[15px] text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] outline-none transition placeholder:text-slate-400 ${error ? 'border-red-300 focus:border-red-400 focus:ring-4 focus:ring-red-100' : 'border-[#CBD5E1] hover:border-slate-400 focus:border-[#2563EB] focus:ring-4 focus:ring-blue-100'}`}
         />
         {rightSlot ? <div className="absolute right-3 top-1/2 -translate-y-1/2">{rightSlot}</div> : null}
       </div>
-      {error ? <p className="mt-1.5 text-xs font-medium text-red-600">{error}</p> : hint ? <p className="mt-1.5 text-xs text-slate-500">{hint}</p> : null}
+      {error ? <p id={errorId} className="mt-1.5 text-xs font-medium text-red-600">{error}</p> : hint ? <p className="mt-1.5 text-xs text-slate-500">{hint}</p> : null}
     </label>
   );
 }
 
-export function AuthPage({ onLogin, onGoogle }) {
+export function AuthPage({ onLogin, onSignup, onGoogle }) {
   const [mode, setMode] = useState('signin');
   const [panel, setPanel] = useState('main');
   const [showPassword, setShowPassword] = useState(false);
@@ -98,27 +110,38 @@ export function AuthPage({ onLogin, onGoogle }) {
   const [googleAdding, setGoogleAdding] = useState(false);
   const [googleError, setGoogleError] = useState('');
   const [banner, setBanner] = useState(null);
+  const [attempted, setAttempted] = useState(false);
   const [form, setForm] = useState({ name: '', email: '', password: '', confirm: '', resetToken: '', newPassword: '', confirmNew: '', remember: false, agree: true });
+  const googleDialogRef = useRef(null);
+  useDialogFocus({ open: googleOpen, onClose: closeGooglePicker, containerRef: googleDialogRef });
 
   const set = (k) => (e) => { const v = e.target.type === 'checkbox' ? e.target.checked : e.target.value; setForm((p) => ({ ...p, [k]: v })); if (banner) setBanner(null); };
 
   const fieldErrors = useMemo(() => {
     const errs = {};
     const email = form.email.trim();
-    if ((panel === 'main' || panel === 'forgot') && email && !isEmail(email)) errs.email = 'Enter a valid email address.';
+    if ((panel === 'main' || panel === 'forgot') && attempted && !email) errs.email = 'Email address is required.';
+    else if ((panel === 'main' || panel === 'forgot') && email && !isEmail(email)) errs.email = 'Enter a valid email address.';
     if (panel === 'main' && mode === 'signup') {
-      if (form.name.trim() && form.name.trim().length < 2) errs.name = 'Name is too short.';
-      if (form.password && form.password.length < 8) errs.password = 'Password must be at least 8 characters.';
-      if (form.confirm && form.password !== form.confirm) errs.confirm = 'Passwords do not match.';
+      if (attempted && !form.name.trim()) errs.name = 'Full name is required.';
+      else if (form.name.trim() && form.name.trim().length < 2) errs.name = 'Name is too short.';
+      if (attempted && !form.password) errs.password = 'Password is required.';
+      else if (form.password && form.password.length < 8) errs.password = 'Password must be at least 8 characters.';
+      if (attempted && !form.confirm) errs.confirm = 'Please confirm your password.';
+      else if (form.confirm && form.password !== form.confirm) errs.confirm = 'Passwords do not match.';
     }
+    if (panel === 'main' && mode === 'signin' && attempted && !form.password) errs.password = 'Password is required.';
     if (panel === 'reset') {
-      if (form.newPassword && form.newPassword.length < 8) errs.newPassword = 'Password must be at least 8 characters.';
-      if (form.confirmNew && form.newPassword !== form.confirmNew) errs.confirmNew = 'Passwords do not match.';
+      if (attempted && !form.resetToken.trim()) errs.resetToken = 'Reset token is required.';
+      if (attempted && !form.newPassword) errs.newPassword = 'New password is required.';
+      else if (form.newPassword && form.newPassword.length < 8) errs.newPassword = 'Password must be at least 8 characters.';
+      if (attempted && !form.confirmNew) errs.confirmNew = 'Please confirm your new password.';
+      else if (form.confirmNew && form.newPassword !== form.confirmNew) errs.confirmNew = 'Passwords do not match.';
     }
     return errs;
-  }, [form, mode, panel]);
+  }, [form, mode, panel, attempted]);
 
-  function switchMode(next) { setMode(next); setPanel('main'); setBanner(null); setShowPassword(false); setShowConfirm(false); }
+  function switchMode(next) { setMode(next); setPanel('main'); setBanner(null); setAttempted(false); setShowPassword(false); setShowConfirm(false); }
   function showError(err, fallback) {
     const message = err?.message || fallback;
     setBanner({ type: 'error', text: message });
@@ -127,6 +150,7 @@ export function AuthPage({ onLogin, onGoogle }) {
   async function handleSubmit(e) {
     e.preventDefault();
     setBanner(null);
+    setAttempted(true);
     const email = form.email.trim().toLowerCase();
     const name = form.name.trim();
 
@@ -134,8 +158,13 @@ export function AuthPage({ onLogin, onGoogle }) {
       if (!email) return setBanner({ type: 'error', text: 'Email address is required.' });
       if (!isEmail(email)) return setBanner({ type: 'error', text: 'Enter a valid email address.' });
       setBusy(true);
-      try { const data = await api.forgotPassword({ email }); setBanner({ type: 'success', text: data.message || 'If an account exists, a reset link has been sent.' }); if (data.resetToken) setForm((p) => ({ ...p, resetToken: data.resetToken })); setPanel('reset'); }
-      catch (err) { showError(err, 'Could not send a reset link. Please try again.'); }
+      try {
+        const data = await api.forgotPassword({ email });
+        setBanner({ type: 'success', text: data.message || 'If an account exists, a reset link has been sent.' });
+        if (data.resetToken) setForm((p) => ({ ...p, resetToken: data.resetToken }));
+        setAttempted(false);
+        setPanel('reset');
+      } catch (err) { showError(err, 'Could not send a reset link. Please try again.'); }
       finally { setBusy(false); }
       return;
     }
@@ -146,8 +175,14 @@ export function AuthPage({ onLogin, onGoogle }) {
       if (form.newPassword.length < 8) return setBanner({ type: 'error', text: 'Password must be at least 8 characters.' });
       if (form.newPassword !== form.confirmNew) return setBanner({ type: 'error', text: 'Passwords do not match.' });
       setBusy(true);
-      try { const data = await api.resetPassword({ resetToken: form.resetToken.trim(), newPassword: form.newPassword }); setBanner({ type: 'success', text: data.message || 'Password updated. You can sign in now.' }); setForm((p) => ({ ...p, password: '', newPassword: '', confirmNew: '', resetToken: '' })); setPanel('main'); setMode('signin'); }
-      catch (err) { showError(err, 'Could not reset the password. Please try again.'); }
+      try {
+        const data = await api.resetPassword({ resetToken: form.resetToken.trim(), newPassword: form.newPassword });
+        setBanner({ type: 'success', text: data.message || 'Password updated. You can sign in now.' });
+        setForm((p) => ({ ...p, password: '', newPassword: '', confirmNew: '', resetToken: '' }));
+        setAttempted(false);
+        setPanel('main');
+        setMode('signin');
+      } catch (err) { showError(err, 'Could not reset the password. Please try again.'); }
       finally { setBusy(false); }
       return;
     }
@@ -163,8 +198,8 @@ export function AuthPage({ onLogin, onGoogle }) {
       if (!form.agree) return setBanner({ type: 'error', text: 'Please agree to the Terms and Privacy Policy to continue.' });
       setBusy(true);
       try {
-        await api.signup({ username: name, email, password: form.password });
-        await onLogin(email, form.password);
+        const data = typeof onSignup === 'function' ? await onSignup(name, email, form.password) : null;
+        if (!data?.token && !data?.user) await onLogin(email, form.password);
       } catch (err) {
         showError(err, 'Could not create your account. Please check your details and try again.');
       } finally { setBusy(false); }
@@ -256,7 +291,7 @@ export function AuthPage({ onLogin, onGoogle }) {
       if (!profileRes.ok) throw new Error('Could not load your Google profile.');
       const profile = await profileRes.json();
       if (!profile?.email) throw new Error('The selected Google account did not include an email address.');
-      await onGoogle({ email: profile.email, name: profile.name });
+      await onGoogle({ email: profile.email, name: profile.name, verified: profile.email_verified !== false });
       rememberGoogleAccount(profile.email);
       setGoogleOpen(false);
     } catch (err) {
@@ -267,13 +302,6 @@ export function AuthPage({ onLogin, onGoogle }) {
   useEffect(() => {
     if (googleOpen && googleClientId) loadGoogleIdentityScript().catch(() => {});
   }, [googleOpen]);
-
-  useEffect(() => {
-    if (!googleOpen) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape' && !googleBusy) { setGoogleOpen(false); setGoogleError(''); } };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [googleOpen, googleBusy]);
 
   const heading = panel === 'forgot' ? 'Reset your password' : panel === 'reset' ? 'Create a new password' : mode === 'signup' ? 'Create your workspace' : 'Welcome back';
   const sub = panel === 'forgot' ? 'Enter your email and we’ll generate a secure reset token.' : panel === 'reset' ? 'Use your reset token and choose a strong new password.' : mode === 'signup' ? 'Start capturing ideas with a secure, beautiful notes workspace.' : 'Sign in to access your notes, folders, and synced workspace.';
@@ -366,25 +394,39 @@ export function AuthPage({ onLogin, onGoogle }) {
 
               <form className="mt-5 space-y-3.5" onSubmit={handleSubmit} noValidate>
                 {panel === 'main' && mode === 'signup' && (
-                  <Field id="name" label="Full name" value={form.name} onChange={set('name')} placeholder="Enter your full name" autoComplete="name" error={fieldErrors.name} icon={<Icon className="h-5 w-5"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></Icon>} />
+                  <Field id="name" label="Full name" value={form.name} onChange={set('name')} placeholder="Enter your full name" autoComplete="name" required error={fieldErrors.name} icon={<Icon className="h-5 w-5"><path d="M20 21a8 8 0 0 0-16 0"/><circle cx="12" cy="7" r="4"/></Icon>} />
                 )}
                 {(panel === 'main' || panel === 'forgot') && (
-                  <Field id="email" label="Email address" type="email" value={form.email} onChange={set('email')} placeholder="you@example.com" autoComplete="email" error={fieldErrors.email} icon={<Icon className="h-5 w-5"><path d="M4 6h16v12H4z"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></Icon>} />
+                  <Field id="email" label="Email address" type="email" value={form.email} onChange={set('email')} placeholder="you@example.com" autoComplete="email" required error={fieldErrors.email} icon={<Icon className="h-5 w-5"><path d="M4 6h16v12H4z"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></Icon>} />
                 )}
                 {panel === 'main' && (
-                  <Field id="password" label="Password" type={showPassword ? 'text' : 'password'} value={form.password} onChange={set('password')} placeholder={mode === 'signup' ? 'Create a password' : 'Enter your password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} error={fieldErrors.password} hint={mode === 'signup' ? 'Use at least 8 characters.' : undefined} icon={<Icon className="h-5 w-5"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowPassword((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showPassword ? 'Hide' : 'Show'}</button>} />
+                  <Field id="password" label="Password" type={showPassword ? 'text' : 'password'} value={form.password} onChange={set('password')} placeholder={mode === 'signup' ? 'Create a password' : 'Enter your password'} autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} required error={fieldErrors.password} hint={mode === 'signup' ? 'Use at least 8 characters.' : undefined} icon={<Icon className="h-5 w-5"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowPassword((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showPassword ? 'Hide' : 'Show'}</button>} />
                 )}
                 {panel === 'main' && mode === 'signup' && (
-                  <Field id="confirm" label="Confirm password" type={showConfirm ? 'text' : 'password'} value={form.confirm} onChange={set('confirm')} placeholder="Re-enter your password" autoComplete="new-password" error={fieldErrors.confirm} icon={<Icon className="h-5 w-5"><path d="m9 11 2 2 4-5"/><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowConfirm((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showConfirm ? 'Hide' : 'Show'}</button>} />
+                  <Field id="confirm" label="Confirm password" type={showConfirm ? 'text' : 'password'} value={form.confirm} onChange={set('confirm')} placeholder="Re-enter your password" autoComplete="new-password" required error={fieldErrors.confirm} icon={<Icon className="h-5 w-5"><path d="m9 11 2 2 4-5"/><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowConfirm((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showConfirm ? 'Hide' : 'Show'}</button>} />
                 )}
                 {panel === 'reset' && (
                   <>
                     <label className="block" htmlFor="resetToken">
                       <span className="mb-1.5 block text-sm font-medium text-slate-700">Reset token</span>
-                      <textarea id="resetToken" value={form.resetToken} onChange={set('resetToken')} rows={3} placeholder="Paste your reset token" className="w-full rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-[15px] text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] outline-none transition placeholder:text-slate-400 focus:border-[#2563EB] focus:ring-4 focus:ring-blue-100" />
+                      <textarea
+                        id="resetToken"
+                        name="resetToken"
+                        value={form.resetToken}
+                        onChange={set('resetToken')}
+                        rows={3}
+                        placeholder="Paste your reset token"
+                        required
+                        aria-required="true"
+                        aria-invalid={!!fieldErrors.resetToken}
+                        aria-describedby={fieldErrors.resetToken ? 'resetToken-error' : undefined}
+                        aria-errormessage={fieldErrors.resetToken ? 'resetToken-error' : undefined}
+                        className={`w-full rounded-xl border bg-white px-4 py-2.5 text-[15px] text-slate-800 shadow-[0_1px_2px_rgba(15,23,42,0.04)] outline-none transition placeholder:text-slate-400 ${fieldErrors.resetToken ? 'border-red-300 focus:border-red-400 focus:ring-4 focus:ring-red-100' : 'border-[#CBD5E1] focus:border-[#2563EB] focus:ring-4 focus:ring-blue-100'}`}
+                      />
+                      {fieldErrors.resetToken ? <p id="resetToken-error" className="mt-1.5 text-xs font-medium text-red-600">{fieldErrors.resetToken}</p> : null}
                     </label>
-                    <Field id="newPassword" label="New password" type={showPassword ? 'text' : 'password'} value={form.newPassword} onChange={set('newPassword')} placeholder="At least 8 characters" autoComplete="new-password" error={fieldErrors.newPassword} icon={<Icon className="h-5 w-5"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowPassword((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showPassword ? 'Hide' : 'Show'}</button>} />
-                    <Field id="confirmNew" label="Confirm new password" type={showPassword ? 'text' : 'password'} value={form.confirmNew} onChange={set('confirmNew')} placeholder="Re-enter new password" autoComplete="new-password" error={fieldErrors.confirmNew} icon={<Icon className="h-5 w-5"><path d="m9 11 2 2 4-5"/><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} />
+                    <Field id="newPassword" label="New password" type={showPassword ? 'text' : 'password'} value={form.newPassword} onChange={set('newPassword')} placeholder="At least 8 characters" autoComplete="new-password" required error={fieldErrors.newPassword} icon={<Icon className="h-5 w-5"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} rightSlot={<button type="button" onClick={() => setShowPassword((v) => !v)} className="rounded-lg px-2 py-1 text-xs font-semibold text-slate-500 hover:bg-slate-100 hover:text-slate-700">{showPassword ? 'Hide' : 'Show'}</button>} />
+                    <Field id="confirmNew" label="Confirm new password" type={showPassword ? 'text' : 'password'} value={form.confirmNew} onChange={set('confirmNew')} placeholder="Re-enter new password" autoComplete="new-password" required error={fieldErrors.confirmNew} icon={<Icon className="h-5 w-5"><path d="m9 11 2 2 4-5"/><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></Icon>} />
                   </>
                 )}
 
@@ -449,6 +491,8 @@ export function AuthPage({ onLogin, onGoogle }) {
           onMouseDown={(e) => { if (e.target === e.currentTarget) closeGooglePicker(); }}
         >
           <div
+            ref={googleDialogRef}
+            tabIndex={-1}
             role="dialog"
             aria-modal="true"
             aria-labelledby="google-picker-title"
@@ -558,6 +602,11 @@ export function AuthPage({ onLogin, onGoogle }) {
                         placeholder="you@gmail.com"
                         autoComplete="email"
                         autoFocus
+                        required
+                        aria-required="true"
+                        aria-invalid={!!googleError}
+                        aria-describedby={googleError ? 'google-email-error' : undefined}
+                        aria-errormessage={googleError ? 'google-email-error' : undefined}
                         className={`w-full rounded-lg border bg-white py-2 pl-10 pr-3 text-sm text-slate-800 outline-none transition placeholder:text-slate-400 ${googleError ? 'border-red-300 focus:border-red-400 focus:ring-4 focus:ring-red-100' : 'border-[#CBD5E1] hover:border-slate-400 focus:border-[#2563EB] focus:ring-4 focus:ring-blue-100'}`}
                       />
                     </div>
@@ -571,7 +620,7 @@ export function AuthPage({ onLogin, onGoogle }) {
                 </form>
               )}
 
-              {googleError ? <p className="mt-2.5 text-xs font-medium text-red-600" role="alert">{googleError}</p> : null}
+              {googleError ? <p id="google-email-error" className="mt-2.5 text-xs font-medium text-red-600" role="alert">{googleError}</p> : null}
 
               <p id="google-picker-note" className="mt-3 text-[11px] leading-5 text-slate-500">
                 {googleClientId

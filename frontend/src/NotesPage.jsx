@@ -1,7 +1,7 @@
 ﻿import { useEffect, useMemo, useRef, useState } from 'react';
 import { api, clearSession } from './api';
 import { useAuth } from './AuthContext';
-import { Spinner } from './ui';
+import { Spinner, useDialogFocus } from './ui';
 
 const NOTE_THEMES = [
   { id: 'default', name: 'Classic', light: '#FFFFFF', dark: '#1E293B', borderLight: '#E2E8F0', borderDark: '#334155', swatch: '#94A3B8' },
@@ -28,11 +28,120 @@ const FONT_SIZES = [
 const TEXT_COLORS = ['#1e293b', '#1d4ed8', '#059669', '#d97706', '#dc2626', '#7c3aed', '#db2777', '#ffffff'];
 
 function loadJSON(key, fallback) { try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; } }
-function saveJSON(key, value) { localStorage.setItem(key, JSON.stringify(value)); }
+function saveJSON(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage unavailable */ } }
+function safeGetItem(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function safeSetItem(key, value) { try { localStorage.setItem(key, value); } catch { /* storage unavailable */ } }
 function formatDate(value) { if (!value) return ''; const d = new Date(value); if (Number.isNaN(d.getTime())) return ''; return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
 function stripHtml(html) { const doc = new DOMParser().parseFromString(html || '', 'text/html'); return (doc.body.textContent || '').trim(); }
 function avatarFor(name) { return (name || 'U').trim().charAt(0).toUpperCase(); }
 function themeFor(id) { return NOTE_THEMES.find((t) => t.id === id) || NOTE_THEMES[0]; }
+function isLocalId(id) { return typeof id === 'string' && id.startsWith('local-'); }
+
+const ALLOWED_TAGS = new Set(['A', 'B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'SPAN', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'PRE', 'CODE', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'INPUT', 'FONT', 'MARK', 'HR']);
+const ALLOWED_ATTRS = { A: ['href', 'title', 'target', 'rel'], INPUT: ['type', 'checked', 'disabled'], FONT: ['color', 'face', 'size'], '*': ['style'] };
+const SAFE_STYLE_PROPS = new Set(['color', 'background-color', 'text-align', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-decoration', 'text-decoration-line', 'display', 'gap', 'align-items', 'margin', 'margin-top', 'margin-bottom', 'margin-left', 'margin-right', 'padding', 'padding-top', 'padding-bottom', 'padding-left', 'padding-right', 'list-style-type']);
+
+function sanitizeStyle(value) {
+  return String(value || '')
+    .split(';')
+    .map((declaration) => declaration.trim())
+    .filter(Boolean)
+    .filter((declaration) => {
+      const [rawName, ...rest] = declaration.split(':');
+      const name = rawName.trim().toLowerCase();
+      const styleValue = rest.join(':').trim().toLowerCase();
+      if (!SAFE_STYLE_PROPS.has(name) || !styleValue) return false;
+      return !/(url\s*\(|expression\s*\(|javascript:|@import|behavior\s*:)/i.test(styleValue);
+    })
+    .join('; ');
+}
+
+function sanitizeHtml(html) {
+  if (typeof window === 'undefined' || typeof window.DOMParser === 'undefined') return stripHtml(html);
+  const doc = new DOMParser().parseFromString(`<body>${html || ''}</body>`, 'text/html');
+  const walk = (parent) => {
+    for (const child of Array.from(parent.childNodes)) {
+      if (child.nodeType === 8) { child.remove(); continue; }
+      if (child.nodeType !== 1) continue;
+      const tag = child.tagName;
+      if (!ALLOWED_TAGS.has(tag)) {
+        if (['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META'].includes(tag)) {
+          child.remove();
+        } else {
+          child.replaceWith(document.createTextNode(child.textContent || ''));
+        }
+        continue;
+      }
+      const allowedForTag = ALLOWED_ATTRS[tag] || [];
+      for (const attr of Array.from(child.attributes)) {
+        const name = attr.name.toLowerCase();
+        if (!allowedForTag.includes(name) && !ALLOWED_ATTRS['*'].includes(name)) {
+          child.removeAttribute(attr.name);
+          continue;
+        }
+        if (name === 'style') {
+          const safeStyle = sanitizeStyle(attr.value);
+          if (safeStyle) child.setAttribute('style', safeStyle);
+          else child.removeAttribute('style');
+        }
+        if (name === 'href') {
+          const href = attr.value.trim();
+          if (/^(https?:|mailto:|#|\/)/i.test(href)) {
+            child.setAttribute('rel', 'noopener noreferrer');
+            child.setAttribute('target', '_blank');
+          } else {
+            child.removeAttribute('href');
+          }
+        }
+        if (name === 'type' && tag === 'INPUT' && attr.value.toLowerCase() !== 'checkbox') {
+          child.removeAttribute('type');
+        }
+      }
+      walk(child);
+    }
+  };
+  walk(doc.body);
+  return doc.body.innerHTML;
+}
+
+function normalizeNote(note) {
+  return { ...note, content: note.content ?? '', updated_at: note.updated_at || note.created_at || new Date().toISOString() };
+}
+
+function mergeNoteMetadata(remoteNote, localNote) {
+  const pendingUpdate = localNote?.pending === 'update';
+  return {
+    ...localNote,
+    ...remoteNote,
+    title: pendingUpdate ? localNote.title : (remoteNote.title ?? localNote?.title ?? 'Untitled note'),
+    content: pendingUpdate ? localNote.content : (remoteNote.content ?? localNote?.content ?? ''),
+    theme: localNote?.theme ?? remoteNote.theme ?? 'default',
+    folder: localNote?.folder ?? remoteNote.folder ?? 'Personal',
+    pinned: pendingUpdate ? localNote.pinned : (localNote?.pinned ?? remoteNote.pinned ?? false),
+    starred: pendingUpdate ? localNote.starred : (localNote?.starred ?? remoteNote.starred ?? false),
+    archived: pendingUpdate ? localNote.archived : (localNote?.archived ?? remoteNote.archived ?? false),
+    trashed: pendingUpdate ? localNote.trashed : (localNote?.trashed ?? remoteNote.trashed ?? false),
+    localOnly: false,
+    synced: !pendingUpdate,
+    pending: pendingUpdate ? 'update' : null,
+    updated_at: pendingUpdate ? (localNote.updated_at || remoteNote.updated_at) : (remoteNote.updated_at || localNote?.updated_at || new Date().toISOString()),
+  };
+}
+
+function mergeRemoteNotes(remoteNotes, prevNotes) {
+  const prevById = new Map(prevNotes.map((note) => [note.id, note]));
+  const remoteIds = new Set(remoteNotes.map((note) => note.id));
+  const merged = remoteNotes.map((note) => mergeNoteMetadata(note, prevById.get(note.id)));
+  const pendingExtras = prevNotes.filter((note) => !remoteIds.has(note.id) && (note.localOnly || note.pending));
+  return [...pendingExtras, ...merged];
+}
+
+function mergeCachedNotes(cachedNotes, prevNotes) {
+  if (!prevNotes.length) return cachedNotes;
+  const prevIds = new Set(prevNotes.map((note) => note.id));
+  const missing = cachedNotes.filter((note) => !prevIds.has(note.id));
+  return missing.length ? [...prevNotes, ...missing] : prevNotes;
+}
 function Icon({ children, className = 'h-5 w-5' }) { return <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>; }
 
 function ColorSwatches({ value, onChange, small = false }) {
@@ -47,11 +156,14 @@ function ColorSwatches({ value, onChange, small = false }) {
 
 function NoteEditorModal({ open, initial, onClose, onSave, saving }) {
   const editorRef = useRef(null);
+  const dialogRef = useRef(null);
   const [title, setTitle] = useState('');
   const [theme, setTheme] = useState('default');
   const [folder, setFolder] = useState('Personal');
   const [pinned, setPinned] = useState(false);
   const [err, setErr] = useState('');
+
+  useDialogFocus({ open, onClose, containerRef: dialogRef });
 
   useEffect(() => {
     if (!open) return;
@@ -59,7 +171,6 @@ function NoteEditorModal({ open, initial, onClose, onSave, saving }) {
     const html = initial?.content || '';
     requestAnimationFrame(() => { if (editorRef.current) editorRef.current.innerHTML = html; });
   }, [open, initial]);
-  useEffect(() => { if (!open) return; const onKey = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [open, onClose]);
   if (!open) return null;
   const cmd = (command, value = null) => { document.execCommand(command, false, value); editorRef.current?.focus(); };
   const insertChecklist = () => { document.execCommand('insertHTML', false, '<div style="display:flex;gap:8px;align-items:flex-start;margin:4px 0;"><input type="checkbox" style="margin-top:4px" /><span>Checklist item</span></div>'); editorRef.current?.focus(); };
@@ -69,14 +180,14 @@ function NoteEditorModal({ open, initial, onClose, onSave, saving }) {
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={initial ? 'Edit note' : 'Create note'}>
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div ref={dialogRef} tabIndex={-1} className="relative flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start justify-between gap-4 border-b border-slate-200/80 px-5 py-4 dark:border-slate-800 sm:px-6">
           <div><h2 className="text-xl font-semibold text-slate-900 dark:text-white">{initial ? 'Edit note' : 'Create a new note'}</h2><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Write, format, and style your note.</p></div>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close"><Icon><path d="M6 6l12 12M18 6 6 18"/></Icon></button>
         </div>
         <form onSubmit={submit} className="overflow-y-auto px-5 py-5 sm:px-6">
-          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Note title" className="w-full border-0 bg-transparent text-2xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 outline-none dark:text-white dark:placeholder:text-slate-600 sm:text-3xl" />
-          {err ? <p className="mt-2 text-sm text-red-600">{err}</p> : null}
+          <input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="Note title" aria-label="Note title" aria-required="true" aria-invalid={!!err} aria-describedby={err ? 'note-title-error' : undefined} aria-errormessage={err ? 'note-title-error' : undefined} className="w-full border-0 bg-transparent text-2xl font-bold tracking-tight text-slate-900 placeholder:text-slate-300 outline-none dark:text-white dark:placeholder:text-slate-600 sm:text-3xl" />
+          {err ? <p id="note-title-error" className="mt-2 text-sm text-red-600">{err}</p> : null}
           <div className="mt-5 rounded-xl border border-slate-200/80 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-800/50">
             <div className="flex flex-wrap items-center gap-2">
               <select onChange={(e) => cmd('fontName', e.target.value)} defaultValue="" className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-400 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"><option value="" disabled>Font</option>{FONT_FAMILIES.map((f) => <option key={f.label} value={f.value}>{f.label}</option>)}</select>
@@ -123,15 +234,16 @@ function NoteEditorModal({ open, initial, onClose, onSave, saving }) {
 }
 function ProfileModal({ open, onClose, profile, onSave, onLogout }) {
   const [draft, setDraft] = useState(profile);
+  const dialogRef = useRef(null);
+  useDialogFocus({ open, onClose, containerRef: dialogRef });
   useEffect(() => { if (open) setDraft(profile); }, [open, profile]);
-  useEffect(() => { if (!open) return; const onKey = (e) => { if (e.key === 'Escape') onClose(); }; window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey); }, [open, onClose]);
   if (!open) return null;
   const set = (k) => (e) => setDraft((p) => ({ ...p, [k]: e.target.value }));
   const onAvatar = (e) => { const file = e.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => setDraft((p) => ({ ...p, avatar: String(reader.result || '') })); reader.readAsDataURL(file); };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Edit profile">
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div ref={dialogRef} tabIndex={-1} className="relative w-full max-w-lg rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-start justify-between gap-4">
           <div><h2 className="text-xl font-semibold text-slate-900 dark:text-white">Edit profile</h2><p className="mt-1 text-sm text-slate-500 dark:text-slate-400">Update how you appear in CloudNotes.</p></div>
           <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800" aria-label="Close"><Icon><path d="M6 6l12 12M18 6 6 18"/></Icon></button>
@@ -141,8 +253,8 @@ function ProfileModal({ open, onClose, profile, onSave, onLogout }) {
           <div><label className="inline-flex cursor-pointer items-center rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">Change photo<input type="file" accept="image/*" className="hidden" onChange={onAvatar} /></label>{draft.avatar ? <button type="button" onClick={() => setDraft((p) => ({ ...p, avatar: '' }))} className="ml-3 text-sm text-slate-500 hover:text-red-600">Remove</button> : null}</div>
         </div>
         <div className="mt-5 grid gap-4">
-          <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">Full name</span><input value={draft.name} onChange={set('name')} className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
-          <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">Email</span><input value={draft.email} onChange={set('email')} type="email" className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
+          <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">Full name</span><input value={draft.name} onChange={set('name')} aria-required="true" className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
+          <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">Email</span><input value={draft.email} onChange={set('email')} type="email" aria-required="true" className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
           <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">Bio</span><textarea value={draft.bio} onChange={set('bio')} rows={3} placeholder="A little about you" className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
           <label className="block"><span className="mb-1.5 block text-sm font-medium text-slate-700 dark:text-slate-200">New password <span className="font-normal text-slate-400">(local demo)</span></span><input value={draft.password || ''} onChange={set('password')} type="password" placeholder="Leave blank to keep current" className="w-full rounded-xl border border-slate-300 px-3.5 py-2.5 text-sm outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-500/10 dark:border-slate-700 dark:bg-slate-800 dark:text-white" /></label>
         </div>
@@ -164,6 +276,7 @@ function NoteCard({ note, isDark, view, onOpen, onEdit, onDelete, onTogglePin, o
   const border = isDark ? t.borderDark : t.borderLight;
   const [showPalette, setShowPalette] = useState(false);
   const isList = view === 'list';
+  const preview = stripHtml(note.content || '');
   return (
     <article onClick={() => { setShowPalette(false); onOpen(note); }} className={`group relative flex cursor-pointer rounded-2xl border p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(15,23,42,0.08)] ${isList ? 'flex-col gap-4 sm:flex-row sm:items-start' : 'flex-col'}`} style={{ background: bg, borderColor: border }}>
       <div className="min-w-0 flex-1">
@@ -176,7 +289,7 @@ function NoteCard({ note, isDark, view, onOpen, onEdit, onDelete, onTogglePin, o
             <Icon className="h-4 w-4"><path d="m12 17 5 3-1.2-5.6L20 10l-5.8-.5L12 4 9.8 9.5 4 10l4.2 4.4L7 20z" fill={note.starred ? 'currentColor' : 'none'} /></Icon>
           </button>
         </div>
-        <div className={`note-card-preview mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300 ${isList ? 'line-clamp-2 sm:line-clamp-2' : 'line-clamp-5'}`} dangerouslySetInnerHTML={{ __html: note.content || '<span style="opacity:.6">No content yet.</span>' }} />
+        <div className={`note-card-preview mt-3 text-sm leading-6 text-slate-600 dark:text-slate-300 ${isList ? 'line-clamp-2 sm:line-clamp-2' : 'line-clamp-5'}`}>{preview || <span className="opacity-60">No content yet.</span>}</div>
         <div className="mt-4 flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
           <span className="rounded-full bg-black/5 px-2.5 py-1 dark:bg-white/10">{note.folder || 'Personal'}</span>
           <span>{formatDate(note.updated_at || note.created_at) || 'Just now'}</span>
@@ -197,23 +310,20 @@ function NoteCard({ note, isDark, view, onOpen, onEdit, onDelete, onTogglePin, o
   );
 }
 function NoteReaderModal({ note, isDark, onClose, onEdit, onDelete, onTogglePin, onToggleStar, onDuplicate, onChangeColor }) {
-  useEffect(() => {
-    if (!note) return undefined;
-    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [note, onClose]);
+  const dialogRef = useRef(null);
+  useDialogFocus({ open: !!note, onClose, containerRef: dialogRef });
   if (!note) return null;
 
   const t = themeFor(note.theme);
   const bg = isDark ? t.dark : t.light;
   const border = isDark ? t.borderDark : t.borderLight;
+  const safeContent = sanitizeHtml(note.content || '');
   const actionBtn = 'inline-flex items-center gap-1.5 rounded-lg border border-black/5 bg-white/70 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-white dark:border-white/10 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`View note: ${note.title || 'Untitled note'}`}>
       <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={onClose} />
-      <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-2xl" style={{ background: bg, borderColor: border }}>
+      <div ref={dialogRef} tabIndex={-1} className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-2xl" style={{ background: bg, borderColor: border }}>
         <div className="flex items-start justify-between gap-4 border-b border-black/5 px-5 py-4 dark:border-white/10 sm:px-6">
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
@@ -250,8 +360,8 @@ function NoteReaderModal({ note, isDark, onClose, onEdit, onDelete, onTogglePin,
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6 sm:py-6">
-          {note.content ? (
-            <div className="note-editor-content break-words text-[15px] leading-7 text-slate-800 dark:text-slate-100" dangerouslySetInnerHTML={{ __html: note.content }} />
+          {safeContent ? (
+            <div className="note-editor-content break-words text-[15px] leading-7 text-slate-800 dark:text-slate-100" dangerouslySetInnerHTML={{ __html: safeContent }} />
           ) : (
             <p className="text-sm text-slate-500 dark:text-slate-400">No content yet. Use Edit note to add something.</p>
           )}
@@ -268,25 +378,35 @@ function NoteReaderModal({ note, isDark, onClose, onEdit, onDelete, onTogglePin,
 
 export function NotesPage() {
   const { user, logout, updateProfile } = useAuth();
+  const userCacheId = user?.id || user?.email || 'guest';
   const profileKey = `cloudnotes_profile_${user?.email || 'guest'}`;
-  const notesKey = `cloudnotes_notes_${user?.email || 'guest'}`;
+  const notesKey = `cloudnotes_notes_${userCacheId}`;
   const themeKey = 'cloudnotes_theme';
 
   const [profile, setProfile] = useState(() => loadJSON(profileKey, { name: user?.username || 'User', email: user?.email || '', bio: 'Capturing ideas, one note at a time.', avatar: '', password: '' }));
   const [notes, setNotes] = useState(() => {
-    const cached = loadJSON(notesKey, []);
-    return Array.isArray(cached) ? cached : [];
+    const cached = loadJSON(notesKey, null);
+    if (Array.isArray(cached)) return cached;
+    const legacyKey = user?.email ? `cloudnotes_notes_${user.email}` : null;
+    if (legacyKey && legacyKey !== notesKey) {
+      const legacy = loadJSON(legacyKey, null);
+      if (Array.isArray(legacy)) { saveJSON(notesKey, legacy); return legacy; }
+    }
+    return [];
   });
   const hydratedNotesKey = useRef(notesKey);
+  const editorSessionRef = useRef(0);
+  const flushingRef = useRef(false);
+  const deleteDialogRef = useRef(null);
   const [loading, setLoading] = useState(true);
-  const [syncStatus, setSyncStatus] = useState({ state: 'synced', message: 'All notes synced' });
+  const [offline, setOffline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine === false : false));
   const [actionError, setActionError] = useState('');
   const [notice, setNotice] = useState('');
   const [query, setQuery] = useState('');
   const [activeNav, setActiveNav] = useState('all');
-  const [viewMode, setViewMode] = useState(() => localStorage.getItem('cloudnotes_view') || 'grid');
-  const [darkMode, setDarkMode] = useState(() => localStorage.getItem(themeKey) === 'dark');
-  const [editor, setEditor] = useState({ open: false, note: null });
+  const [viewMode, setViewMode] = useState(() => safeGetItem('cloudnotes_view') || 'grid');
+  const [darkMode, setDarkMode] = useState(() => safeGetItem(themeKey) === 'dark');
+  const [editor, setEditor] = useState({ open: false, note: null, session: null });
   const [readerId, setReaderId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
@@ -295,46 +415,81 @@ export function NotesPage() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const profileMenuRef = useRef(null);
 
+  useDialogFocus({ open: !!confirmDelete, onClose: () => setConfirmDelete(null), containerRef: deleteDialogRef });
+
   useEffect(() => { saveJSON(profileKey, profile); }, [profile, profileKey]);
   useEffect(() => {
     if (hydratedNotesKey.current !== notesKey) return;
     saveJSON(notesKey, notes);
   }, [notes, notesKey]);
-  useEffect(() => { document.documentElement.classList.toggle('dark', darkMode); localStorage.setItem(themeKey, darkMode ? 'dark' : 'light'); }, [darkMode]);
-  useEffect(() => { localStorage.setItem('cloudnotes_view', viewMode); }, [viewMode]);
+  useEffect(() => { document.documentElement.classList.toggle('dark', darkMode); safeSetItem(themeKey, darkMode ? 'dark' : 'light'); }, [darkMode]);
+  useEffect(() => { safeSetItem('cloudnotes_view', viewMode); }, [viewMode]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2800); return () => clearTimeout(t); }, [notice]);
   useEffect(() => { const onDoc = (e) => { if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) setShowProfileMenu(false); }; document.addEventListener('mousedown', onDoc); return () => document.removeEventListener('mousedown', onDoc); }, []);
+  useEffect(() => {
+    const goOnline = () => setOffline(false);
+    const goOffline = () => setOffline(true);
+    window.addEventListener('online', goOnline);
+    window.addEventListener('offline', goOffline);
+    return () => { window.removeEventListener('online', goOnline); window.removeEventListener('offline', goOffline); };
+  }, []);
   useEffect(() => {
     setProfile((p) => ({ ...p, name: user?.username || p.name || 'User', email: user?.email || p.email || '', avatar: user?.avatar ?? p.avatar ?? '', bio: user?.bio ?? p.bio ?? '' }));
   }, [user?.username, user?.email, user?.avatar, user?.bio]);
 
   useEffect(() => {
     let active = true;
+    const keyChanged = hydratedNotesKey.current !== notesKey;
     hydratedNotesKey.current = notesKey;
     (async () => {
       setLoading(true); setActionError('');
       const cached = loadJSON(notesKey, []);
       const local = Array.isArray(cached) ? cached : [];
-      if (active) setNotes(local);
+      if (active) setNotes((prev) => (keyChanged ? local : mergeCachedNotes(local, prev)));
       try {
         const data = await api.getNotes();
-        const remote = Array.isArray(data.notes) ? data.notes : [];
-        const normalized = remote.map((n) => ({ ...n, content: n.content || '', theme: n.theme || 'default', folder: n.folder || 'Personal', pinned: !!n.pinned, starred: !!n.starred, archived: !!n.archived, trashed: !!n.trashed, synced: true, localOnly: false, updated_at: n.updated_at || n.created_at || new Date().toISOString() }));
-        const localOnly = local.filter((n) => n.localOnly);
-        if (active) {
-          setNotes([...localOnly, ...normalized]);
-          setSyncStatus(localOnly.length ? { state: 'local', message: `${localOnly.length} local draft${localOnly.length > 1 ? 's' : ''}` } : { state: 'synced', message: 'All notes synced' });
-        }
+        const remote = (Array.isArray(data.notes) ? data.notes : []).map(normalizeNote);
+        if (active) setNotes((prev) => mergeRemoteNotes(remote, prev));
       } catch (err) {
         if (err.status === 401 || err.status === 403) { clearSession(); logout(); return; }
-        if (active) {
-          setNotes(local);
-          setSyncStatus({ state: 'local', message: local.some((n) => n.localOnly) ? 'Working locally' : 'Local workspace' });
-        }
       } finally { if (active) setLoading(false); }
     })();
     return () => { active = false; };
   }, [logout, notesKey]);
+
+  useEffect(() => {
+    if (loading || offline) return;
+    const pendingNotes = notes.filter((n) => n.pending && !n.trashed);
+    if (!pendingNotes.length || flushingRef.current) return;
+    flushingRef.current = true;
+    (async () => {
+      try {
+        for (const note of pendingNotes) {
+          try {
+            if (note.pending === 'create' || note.localOnly || isLocalId(note.id)) {
+              const data = await api.createNote({ title: note.title, content: note.content });
+              const remoteId = data.note?.id || data.noteId;
+              setNotes((prev) => prev.map((n) => (n.id === note.id
+                ? { ...n, ...(remoteId ? { id: remoteId } : {}), localOnly: !remoteId, synced: !!remoteId, pending: remoteId ? null : 'create' }
+                : n)));
+            } else if (note.pending === 'update') {
+              await api.updateNote(note.id, { title: note.title, content: note.content });
+              setNotes((prev) => prev.map((n) => (n.id === note.id ? { ...n, pending: null, synced: true } : n)));
+            }
+          } catch { /* keep this note pending and retry on the next reconnect */ }
+        }
+      } finally { flushingRef.current = false; }
+    })();
+  }, [notes, loading, offline]);
+
+  const syncStatus = useMemo(() => {
+    if (loading) return { state: 'syncing', message: 'Syncing notes...' };
+    const unsynced = notes.filter((n) => n.localOnly || n.pending).length;
+    if (unsynced) return { state: 'local', message: `${unsynced} note${unsynced > 1 ? 's' : ''} saved locally` };
+    if (offline) return { state: 'local', message: 'Offline - working locally' };
+    return { state: 'synced', message: 'All notes synced' };
+  }, [notes, loading, offline]);
+
 
   const counts = useMemo(() => ({ all: notes.filter((n) => !n.trashed && !n.archived).length, starred: notes.filter((n) => n.starred && !n.trashed).length, archive: notes.filter((n) => n.archived && !n.trashed).length, trash: notes.filter((n) => n.trashed).length, local: notes.filter((n) => n.localOnly).length }), [notes]);
   const visibleNotes = useMemo(() => {
@@ -353,35 +508,48 @@ export function NotesPage() {
   const readerNote = readerId ? notes.find((n) => n.id === readerId) || null : null;
 
   function patchNote(id, patch) { setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch, updated_at: new Date().toISOString() } : n))); }
-  function openEditor(note) { setReaderId(null); setEditor({ open: true, note }); }
+  function openEditor(note) { editorSessionRef.current += 1; setReaderId(null); setEditor({ open: true, note, session: editorSessionRef.current }); }
+  function closeEditor() { editorSessionRef.current += 1; setEditor({ open: false, note: null, session: null }); }
   function requestDelete(note) { setReaderId(null); setConfirmDelete(note); }
   function changeNoteColor(id, color) { patchNote(id, { theme: color }); setNotice('Note color updated.'); }
 
   async function handleSave(payload) {
+    const session = editor.session;
     setSaving(true); setActionError('');
     try {
       if (editor.note) {
         const target = editor.note;
-        let synced = !target.localOnly;
-        if (!target.localOnly) { try { await api.updateNote(target.id, { title: payload.title, content: payload.content }); synced = true; } catch (e) { synced = false; } }
-        patchNote(target.id, { ...payload, synced, localOnly: !synced });
-        setSyncStatus(synced ? { state: 'synced', message: 'All notes synced' } : { state: 'local', message: 'Saved locally' });
-        setNotice('Note saved.');
+        const unsyncedDraft = target.localOnly || target.pending === 'create' || isLocalId(target.id);
+        let patch = { ...payload, pending: unsyncedDraft ? 'create' : null, localOnly: unsyncedDraft, synced: false };
+        if (!unsyncedDraft) {
+          try {
+            await api.updateNote(target.id, { title: payload.title, content: payload.content });
+            patch = { ...payload, pending: null, localOnly: false, synced: true };
+          } catch {
+            patch = { ...payload, pending: 'update', localOnly: false, synced: false };
+          }
+        }
+        if (editorSessionRef.current === session) {
+          patchNote(target.id, patch);
+          setNotice(patch.synced ? 'Note saved.' : 'Changes saved on this device.');
+          closeEditor();
+        }
       } else {
-        let created; let localOnly = false;
+        let created; let localOnly = false; let pending = null;
         try {
           const data = await api.createNote({ title: payload.title, content: payload.content });
-          created = { ...(data.note || {}), id: data.note?.id || data.noteId || `local-${Date.now()}`, title: payload.title, content: payload.content, created_at: data.note?.created_at || new Date().toISOString() };
-          syncedOrLocal(false);
-        } catch (e) {
+          created = normalizeNote({ ...(data.note || {}), id: data.note?.id || data.noteId || `local-${Date.now()}`, title: payload.title, content: payload.content, created_at: data.note?.created_at || new Date().toISOString() });
+        } catch {
           localOnly = true;
-          created = { id: `local-${Date.now()}`, title: payload.title, content: payload.content, created_at: new Date().toISOString() };
+          pending = 'create';
+          created = normalizeNote({ id: `local-${Date.now()}`, title: payload.title, content: payload.content, created_at: new Date().toISOString() });
         }
-        setNotes((prev) => [{ ...created, ...payload, starred: false, archived: false, trashed: false, localOnly, synced: !localOnly, updated_at: new Date().toISOString() }, ...prev]);
-        setSyncStatus(localOnly ? { state: 'local', message: 'Saved locally' } : { state: 'synced', message: 'All notes synced' });
-        setNotice(localOnly ? 'Note saved on this device.' : 'Note created.');
+        if (editorSessionRef.current === session) {
+          setNotes((prev) => [{ ...created, ...payload, theme: payload.theme || 'default', folder: payload.folder || 'Personal', pinned: !!payload.pinned, starred: false, archived: false, trashed: false, localOnly, synced: !localOnly, pending, updated_at: new Date().toISOString() }, ...prev]);
+          setNotice(localOnly ? 'Note saved on this device.' : 'Note created.');
+          closeEditor();
+        }
       }
-      setEditor({ open: false, note: null });
     } catch (err) {
       setActionError(err?.message || 'Could not save the note. Please try again.');
     } finally { setSaving(false); }
@@ -390,9 +558,17 @@ export function NotesPage() {
 
   async function handleDelete() {
     if (!confirmDelete) return;
-    const target = confirmDelete; setConfirmDelete(null);
+    const target = confirmDelete;
+    setConfirmDelete(null);
+    setActionError('');
     if (activeNav === 'trash' || target.trashed) {
-      if (!target.localOnly) { try { await api.deleteNote(target.id); } catch (e) { /* local removal still applies */ } }
+      if (!target.localOnly && !isLocalId(target.id)) {
+        try { await api.deleteNote(target.id); }
+        catch (err) {
+          setActionError(err?.message || 'Could not delete the note. Please try again.');
+          return;
+        }
+      }
       setNotes((prev) => prev.filter((n) => n.id !== target.id));
       setNotice('Note deleted permanently.');
       return;
@@ -402,9 +578,8 @@ export function NotesPage() {
   }
 
   function duplicateNote(note) {
-    const copy = { ...note, id: `local-${Date.now()}`, title: `${note.title} (Copy)`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), localOnly: true, synced: false, pinned: false };
+    const copy = { ...note, id: `local-${Date.now()}`, title: `${note.title} (Copy)`, created_at: new Date().toISOString(), updated_at: new Date().toISOString(), localOnly: true, synced: false, pending: 'create', pinned: false };
     setNotes((prev) => [copy, ...prev]);
-    setSyncStatus({ state: 'local', message: 'Local draft created' });
     setNotice('Note duplicated.');
   }
 
@@ -443,10 +618,10 @@ export function NotesPage() {
         {navItem('trash', 'Trash', <Icon className="h-4.5 w-4.5"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></Icon>, counts.trash)}
       </nav>
       <div className="px-4 pb-5 pt-4">
-        <button onClick={() => { setEditor({ open: true, note: null }); setSidebarOpen(false); }} className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#1D4ED8] shadow-sm transition hover:bg-blue-50"><Icon className="h-4 w-4"><path d="M12 5v14M5 12h14"/></Icon>New Note</button>
+        <button onClick={() => { openEditor(null); setSidebarOpen(false); }} className="flex w-full items-center justify-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-[#1D4ED8] shadow-sm transition hover:bg-blue-50"><Icon className="h-4 w-4"><path d="M12 5v14M5 12h14"/></Icon>New Note</button>
         <div className="mt-4 flex items-center justify-between rounded-2xl border border-white/10 bg-white/8 px-3 py-2.5">
           <div className="flex items-center gap-2 text-xs text-blue-100/85">
-            <span className={`h-2 w-2 rounded-full ${syncStatus.state === 'local' ? 'bg-amber-300' : 'bg-emerald-400'}`} />
+            <span className={`h-2 w-2 rounded-full ${syncStatus.state !== 'synced' ? 'bg-amber-300' : 'bg-emerald-400'}`} />
             <span>{syncStatus.message}</span>
           </div>
           {counts.local > 0 ? <span className="rounded-full bg-white/10 px-2 py-0.5 text-[10px] font-semibold text-blue-100">{counts.local} local</span> : null}
@@ -480,8 +655,8 @@ export function NotesPage() {
                   </div>
                   <div className="mt-1 flex items-center gap-3">
                     <h1 className="truncate text-2xl font-semibold tracking-tight text-slate-900 dark:text-white">{activeTitle}</h1>
-                    <span className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium sm:inline-flex ${syncStatus.state === 'local' ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300'}`}>
-                      <span className={`h-1.5 w-1.5 rounded-full ${syncStatus.state === 'local' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
+                    <span className={`hidden items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium sm:inline-flex ${syncStatus.state !== 'synced' ? 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300' : 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900/50 dark:bg-emerald-950/30 dark:text-emerald-300'}`}>
+                      <span className={`h-1.5 w-1.5 rounded-full ${syncStatus.state !== 'synced' ? 'bg-amber-500' : 'bg-emerald-500'}`} />
                       {syncStatus.message}
                     </span>
                   </div>
@@ -528,7 +703,7 @@ export function NotesPage() {
                   <span className="rounded-full border border-slate-200/80 bg-white px-2.5 py-1 shadow-sm dark:border-slate-800 dark:bg-slate-900">{visibleNotes.length} showing</span>
                 </div>
               </div>
-              <button type="button" onClick={() => setEditor({ open: true, note: null })} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(37,99,235,0.22)] transition hover:-translate-y-0.5 hover:bg-[#1D4ED8]">
+                <button type="button" onClick={() => openEditor(null)} className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white shadow-[0_8px_20px_rgba(37,99,235,0.22)] transition hover:-translate-y-0.5 hover:bg-[#1D4ED8]">
                 <Icon className="h-4 w-4"><path d="M12 5v14M5 12h14"/></Icon>
                 Create Note
               </button>
@@ -551,7 +726,7 @@ export function NotesPage() {
                 <h2 className="mt-5 text-xl font-semibold tracking-tight text-slate-900 dark:text-white">{query ? 'No matching notes' : activeNav === 'trash' ? 'Trash is empty' : 'No notes here yet'}</h2>
                 <p className="mx-auto mt-2 max-w-md text-sm leading-6 text-slate-500 dark:text-slate-400">{query ? 'Try a different search, switch folders, or clear your filters.' : activeNav === 'trash' ? 'Deleted notes will appear here before they are permanently removed.' : 'Create your first note to capture an idea, plan, or checklist. It will show up here instantly.'}</p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
-                  {!query && activeNav !== 'trash' ? <button type="button" onClick={() => setEditor({ open: true, note: null })} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#1D4ED8]"><Icon className="h-4 w-4"><path d="M12 5v14M5 12h14"/></Icon>Create your first note</button> : null}
+                  {!query && activeNav !== 'trash' ? <button type="button" onClick={() => openEditor(null)} className="inline-flex items-center gap-2 rounded-xl bg-[#2563EB] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:bg-[#1D4ED8]"><Icon className="h-4 w-4"><path d="M12 5v14M5 12h14"/></Icon>Create your first note</button> : null}
                   {query ? <button type="button" onClick={() => setQuery('')} className="inline-flex items-center gap-2 rounded-xl border border-slate-300 bg-white px-5 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200">Clear search</button> : null}
                 </div>
               </div>
@@ -566,7 +741,7 @@ export function NotesPage() {
         </div>
       </div>
 
-      <NoteEditorModal open={editor.open} initial={editor.note} onClose={() => setEditor({ open: false, note: null })} onSave={handleSave} saving={saving} />
+      <NoteEditorModal open={editor.open} initial={editor.note} onClose={closeEditor} onSave={handleSave} saving={saving} />
       <NoteReaderModal
         note={readerNote}
         isDark={darkMode}
@@ -582,7 +757,7 @@ export function NotesPage() {
       {confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Delete note">
           <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={() => setConfirmDelete(null)} />
-          <div className="relative w-full max-w-md rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div ref={deleteDialogRef} tabIndex={-1} className="relative w-full max-w-md rounded-2xl border border-slate-200/80 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{activeNav === 'trash' || confirmDelete.trashed ? 'Delete permanently?' : 'Move to Trash?'}</h2>
             <p className="mt-2 text-sm leading-6 text-slate-600 dark:text-slate-400">{activeNav === 'trash' || confirmDelete.trashed ? `"${confirmDelete.title || 'This note'}" will be permanently removed.` : `"${confirmDelete.title || 'This note'}" will be moved to Trash. You can delete it permanently from there.`}</p>
             <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
