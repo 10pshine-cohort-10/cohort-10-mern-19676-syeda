@@ -4,13 +4,13 @@ import { useAuth } from './AuthContext';
 import { Spinner } from './ui';
 
 const NOTE_THEMES = [
-  { id: 'default', name: 'Classic', light: '#FFFFFF', dark: '#1E293B', borderLight: '#E2E8F0', borderDark: '#334155' },
-  { id: 'sky', name: 'Sky', light: '#EFF6FF', dark: '#172554', borderLight: '#BFDBFE', borderDark: '#1E40AF' },
-  { id: 'amber', name: 'Amber', light: '#FFFBEB', dark: '#451A03', borderLight: '#FDE68A', borderDark: '#92400E' },
-  { id: 'mint', name: 'Mint', light: '#F0FDF4', dark: '#052E16', borderLight: '#BBF7D0', borderDark: '#166534' },
-  { id: 'lavender', name: 'Lavender', light: '#F5F3FF', dark: '#2E1065', borderLight: '#DDD6FE', borderDark: '#5B21B6' },
-  { id: 'rose', name: 'Rose', light: '#FFF1F2', dark: '#4C0519', borderLight: '#FECDD3', borderDark: '#9F1239' },
-  { id: 'peach', name: 'Peach', light: '#FFF7ED', dark: '#431407', borderLight: '#FED7AA', borderDark: '#9A3412' },
+  { id: 'default', name: 'Classic', light: '#FFFFFF', dark: '#1E293B', borderLight: '#E2E8F0', borderDark: '#334155', swatch: '#94A3B8' },
+  { id: 'sky', name: 'Sky', light: '#EFF6FF', dark: '#172554', borderLight: '#BFDBFE', borderDark: '#1E40AF', swatch: '#3B82F6' },
+  { id: 'amber', name: 'Amber', light: '#FFFBEB', dark: '#451A03', borderLight: '#FDE68A', borderDark: '#92400E', swatch: '#F59E0B' },
+  { id: 'mint', name: 'Mint', light: '#F0FDF4', dark: '#052E16', borderLight: '#BBF7D0', borderDark: '#166534', swatch: '#10B981' },
+  { id: 'lavender', name: 'Lavender', light: '#F5F3FF', dark: '#2E1065', borderLight: '#DDD6FE', borderDark: '#5B21B6', swatch: '#8B5CF6' },
+  { id: 'rose', name: 'Rose', light: '#FFF1F2', dark: '#4C0519', borderLight: '#FECDD3', borderDark: '#9F1239', swatch: '#F43F5E' },
+  { id: 'peach', name: 'Peach', light: '#FFF7ED', dark: '#431407', borderLight: '#FED7AA', borderDark: '#9A3412', swatch: '#F97316' },
 ];
 const FOLDERS = ['Personal', 'Work', 'Study', 'Ideas'];
 const FONT_FAMILIES = [
@@ -39,7 +39,7 @@ function ColorSwatches({ value, onChange, small = false }) {
   return (
     <div className={`flex flex-wrap ${small ? 'gap-1.5' : 'gap-2'}`}>
       {NOTE_THEMES.map((t) => (
-        <button key={t.id} type="button" title={t.name} onClick={() => onChange(t.id)} className={`${small ? 'h-5 w-5' : 'h-6 w-6'} rounded-full border-2 transition ${value === t.id ? 'border-[#2563EB] scale-110 ring-2 ring-blue-200' : 'border-white/80 hover:scale-105'}`} style={{ background: t.light, boxShadow: 'inset 0 0 0 1px rgba(15,23,42,0.12)' }} aria-label={`Set color ${t.name}`} />
+        <button key={t.id} type="button" title={t.name} onClick={() => onChange(t.id)} className={`${small ? 'h-5 w-5' : 'h-6 w-6'} rounded-full border-2 transition ${value === t.id ? 'scale-110 border-white ring-2 ring-slate-900 ring-offset-2 ring-offset-white dark:ring-white dark:ring-offset-slate-800' : 'border-white/80 hover:scale-105'}`} style={{ background: t.swatch, boxShadow: 'inset 0 0 0 1px rgba(15,23,42,0.18)' }} aria-label={`Set color ${t.name}`} />
       ))}
     </div>
   );
@@ -158,21 +158,21 @@ function ProfileModal({ open, onClose, profile, onSave, onLogout }) {
   );
 }
 
-function NoteCard({ note, isDark, view, onEdit, onDelete, onTogglePin, onToggleStar, onDuplicate, onChangeColor }) {
+function NoteCard({ note, isDark, view, onOpen, onEdit, onDelete, onTogglePin, onToggleStar, onDuplicate, onChangeColor }) {
   const t = themeFor(note.theme);
   const bg = isDark ? t.dark : t.light;
   const border = isDark ? t.borderDark : t.borderLight;
   const [showPalette, setShowPalette] = useState(false);
   const isList = view === 'list';
   return (
-    <article className={`group relative flex rounded-2xl border p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(15,23,42,0.08)] ${isList ? 'flex-col gap-4 sm:flex-row sm:items-start' : 'flex-col'}`} style={{ background: bg, borderColor: border }}>
+    <article onClick={() => { setShowPalette(false); onOpen(note); }} className={`group relative flex cursor-pointer rounded-2xl border p-5 shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition duration-200 hover:-translate-y-0.5 hover:shadow-[0_10px_24px_rgba(15,23,42,0.08)] ${isList ? 'flex-col gap-4 sm:flex-row sm:items-start' : 'flex-col'}`} style={{ background: bg, borderColor: border }}>
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-3">
           <div className="flex min-w-0 items-center gap-2">
             {note.pinned ? <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300" title="Pinned"><Icon className="h-3.5 w-3.5"><path d="m9 4 1 1v4l-2 2v1h3.5v5l.5 1 .5-1v-5H16v-1l-2-2V5l1-1z"/></Icon></span> : null}
-            <h3 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100">{note.title || 'Untitled note'}</h3>
+            <h3 className="truncate text-base font-semibold text-slate-900 dark:text-slate-100"><button type="button" onClick={(e) => { e.stopPropagation(); setShowPalette(false); onOpen(note); }} className="max-w-full truncate text-left transition hover:underline focus:outline-none focus-visible:underline" aria-label={`Open note: ${note.title || 'Untitled note'}`}>{note.title || 'Untitled note'}</button></h3>
           </div>
-          <button type="button" onClick={() => onToggleStar(note.id)} className={`shrink-0 rounded-lg p-1.5 transition ${note.starred ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'}`} aria-label={note.starred ? 'Unstar note' : 'Star note'}>
+          <button type="button" onClick={(e) => { e.stopPropagation(); onToggleStar(note.id); }} className={`shrink-0 rounded-lg p-1.5 transition ${note.starred ? 'text-amber-500' : 'text-slate-400 hover:text-amber-500'}`} aria-label={note.starred ? 'Unstar note' : 'Star note'}>
             <Icon className="h-4 w-4"><path d="m12 17 5 3-1.2-5.6L20 10l-5.8-.5L12 4 9.8 9.5 4 10l4.2 4.4L7 20z" fill={note.starred ? 'currentColor' : 'none'} /></Icon>
           </button>
         </div>
@@ -183,7 +183,7 @@ function NoteCard({ note, isDark, view, onEdit, onDelete, onTogglePin, onToggleS
           {note.localOnly ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Local draft</span> : null}
         </div>
       </div>
-      <div className={`flex items-center justify-between gap-2 border-black/5 pt-3 dark:border-white/10 ${isList ? 'border-t sm:w-[220px] sm:shrink-0 sm:flex-col sm:items-end sm:justify-center sm:border-t-0 sm:pt-0' : 'mt-4 border-t'}`}>
+      <div onClick={(e) => e.stopPropagation()} className={`flex items-center justify-between gap-2 border-black/5 pt-3 dark:border-white/10 ${isList ? 'border-t sm:w-[220px] sm:shrink-0 sm:flex-col sm:items-end sm:justify-center sm:border-t-0 sm:pt-0' : 'mt-4 border-t'}`}>
         <div className="relative flex items-center gap-1">
           <button type="button" onClick={() => setShowPalette((v) => !v)} className="rounded-lg p-2 text-slate-500 hover:bg-black/5 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-white/10 dark:hover:text-white" aria-label="Change note color" title="Change color"><Icon className="h-4 w-4"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></Icon></button>
           <button type="button" onClick={() => onTogglePin(note.id)} className={`rounded-lg p-2 hover:bg-black/5 dark:hover:bg-white/10 ${note.pinned ? 'text-amber-600' : 'text-slate-500 dark:text-slate-400'}`} aria-label="Pin note" title="Pin"><Icon className="h-4 w-4"><path d="m9 4 1 1v4l-2 2v1h3.5v5l.5 1 .5-1v-5H16v-1l-2-2V5l1-1z"/></Icon></button>
@@ -196,6 +196,76 @@ function NoteCard({ note, isDark, view, onEdit, onDelete, onTogglePin, onToggleS
     </article>
   );
 }
+function NoteReaderModal({ note, isDark, onClose, onEdit, onDelete, onTogglePin, onToggleStar, onDuplicate, onChangeColor }) {
+  useEffect(() => {
+    if (!note) return undefined;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [note, onClose]);
+  if (!note) return null;
+
+  const t = themeFor(note.theme);
+  const bg = isDark ? t.dark : t.light;
+  const border = isDark ? t.borderDark : t.borderLight;
+  const actionBtn = 'inline-flex items-center gap-1.5 rounded-lg border border-black/5 bg-white/70 px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:bg-white dark:border-white/10 dark:bg-white/10 dark:text-slate-200 dark:hover:bg-white/15';
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label={`View note: ${note.title || 'Untitled note'}`}>
+      <div className="absolute inset-0 bg-slate-950/45 backdrop-blur-[2px]" onClick={onClose} />
+      <div className="relative flex max-h-[90vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border shadow-2xl" style={{ background: bg, borderColor: border }}>
+        <div className="flex items-start justify-between gap-4 border-b border-black/5 px-5 py-4 dark:border-white/10 sm:px-6">
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              <span className="rounded-full bg-black/5 px-2.5 py-1 dark:bg-white/10">{note.folder || 'Personal'}</span>
+              <span>{formatDate(note.updated_at || note.created_at) || 'Just now'}</span>
+              {note.localOnly ? <span className="rounded-full bg-amber-50 px-2 py-1 text-amber-700 dark:bg-amber-900/30 dark:text-amber-300">Local note</span> : null}
+            </div>
+            <h2 className="mt-2 break-words text-xl font-semibold tracking-tight text-slate-900 dark:text-white sm:text-2xl">{note.title || 'Untitled note'}</h2>
+          </div>
+          <button type="button" onClick={onClose} className="rounded-lg p-2 text-slate-500 transition hover:bg-black/5 dark:text-slate-400 dark:hover:bg-white/10" aria-label="Close note view"><Icon><path d="M6 6l12 12M18 6 6 18"/></Icon></button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-b border-black/5 px-5 py-2.5 dark:border-white/10 sm:px-6">
+          <button type="button" onClick={() => onToggleStar(note.id)} aria-pressed={!!note.starred} className={`${actionBtn} ${note.starred ? 'text-amber-600 dark:text-amber-300' : ''}`}>
+            <Icon className="h-3.5 w-3.5"><path d="m12 17 5 3-1.2-5.6L20 10l-5.8-.5L12 4 9.8 9.5 4 10l4.2 4.4L7 20z" fill={note.starred ? 'currentColor' : 'none'} /></Icon>
+            {note.starred ? 'Starred' : 'Star'}
+          </button>
+          <button type="button" onClick={() => onTogglePin(note.id)} aria-pressed={!!note.pinned} className={`${actionBtn} ${note.pinned ? 'text-amber-600 dark:text-amber-300' : ''}`}>
+            <Icon className="h-3.5 w-3.5"><path d="m9 4 1 1v4l-2 2v1h3.5v5l.5 1 .5-1v-5H16v-1l-2-2V5l1-1z" fill={note.pinned ? 'currentColor' : 'none'} /></Icon>
+            {note.pinned ? 'Pinned' : 'Pin'}
+          </button>
+          <button type="button" onClick={() => onDuplicate(note)} className={actionBtn}>
+            <Icon className="h-3.5 w-3.5"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></Icon>
+            Duplicate
+          </button>
+          <button type="button" onClick={() => onDelete(note)} className="inline-flex items-center gap-1.5 rounded-lg border border-red-200/70 bg-red-50/80 px-2.5 py-1.5 text-xs font-semibold text-red-600 transition hover:bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300 dark:hover:bg-red-950/50">
+            <Icon className="h-3.5 w-3.5"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></Icon>
+            Delete
+          </button>
+          <div className="ml-auto flex items-center gap-2">
+            <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">Color</span>
+            <ColorSwatches value={note.theme} onChange={(color) => onChangeColor(note.id, color)} small />
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 sm:px-6 sm:py-6">
+          {note.content ? (
+            <div className="note-editor-content break-words text-[15px] leading-7 text-slate-800 dark:text-slate-100" dangerouslySetInnerHTML={{ __html: note.content }} />
+          ) : (
+            <p className="text-sm text-slate-500 dark:text-slate-400">No content yet. Use Edit note to add something.</p>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-3 border-t border-black/5 px-5 py-3 dark:border-white/10 sm:px-6">
+          <button type="button" onClick={onClose} className="rounded-xl border border-slate-300/80 bg-white/80 px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">Close</button>
+          <button type="button" onClick={() => onEdit(note)} className="rounded-xl bg-[#2563EB] px-4 py-2 text-sm font-semibold text-white shadow-sm transition hover:bg-[#1D4ED8]">Edit note</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function NotesPage() {
   const { user, logout, updateProfile } = useAuth();
   const profileKey = `cloudnotes_profile_${user?.email || 'guest'}`;
@@ -203,7 +273,11 @@ export function NotesPage() {
   const themeKey = 'cloudnotes_theme';
 
   const [profile, setProfile] = useState(() => loadJSON(profileKey, { name: user?.username || 'User', email: user?.email || '', bio: 'Capturing ideas, one note at a time.', avatar: '', password: '' }));
-  const [notes, setNotes] = useState([]);
+  const [notes, setNotes] = useState(() => {
+    const cached = loadJSON(notesKey, []);
+    return Array.isArray(cached) ? cached : [];
+  });
+  const hydratedNotesKey = useRef(notesKey);
   const [loading, setLoading] = useState(true);
   const [syncStatus, setSyncStatus] = useState({ state: 'synced', message: 'All notes synced' });
   const [actionError, setActionError] = useState('');
@@ -213,6 +287,7 @@ export function NotesPage() {
   const [viewMode, setViewMode] = useState(() => localStorage.getItem('cloudnotes_view') || 'grid');
   const [darkMode, setDarkMode] = useState(() => localStorage.getItem(themeKey) === 'dark');
   const [editor, setEditor] = useState({ open: false, note: null });
+  const [readerId, setReaderId] = useState(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(null);
   const [showProfile, setShowProfile] = useState(false);
@@ -221,7 +296,10 @@ export function NotesPage() {
   const profileMenuRef = useRef(null);
 
   useEffect(() => { saveJSON(profileKey, profile); }, [profile, profileKey]);
-  useEffect(() => { saveJSON(notesKey, notes); }, [notes, notesKey]);
+  useEffect(() => {
+    if (hydratedNotesKey.current !== notesKey) return;
+    saveJSON(notesKey, notes);
+  }, [notes, notesKey]);
   useEffect(() => { document.documentElement.classList.toggle('dark', darkMode); localStorage.setItem(themeKey, darkMode ? 'dark' : 'light'); }, [darkMode]);
   useEffect(() => { localStorage.setItem('cloudnotes_view', viewMode); }, [viewMode]);
   useEffect(() => { if (!notice) return; const t = setTimeout(() => setNotice(''), 2800); return () => clearTimeout(t); }, [notice]);
@@ -232,14 +310,17 @@ export function NotesPage() {
 
   useEffect(() => {
     let active = true;
+    hydratedNotesKey.current = notesKey;
     (async () => {
       setLoading(true); setActionError('');
-      const local = loadJSON(notesKey, []);
+      const cached = loadJSON(notesKey, []);
+      const local = Array.isArray(cached) ? cached : [];
+      if (active) setNotes(local);
       try {
         const data = await api.getNotes();
         const remote = Array.isArray(data.notes) ? data.notes : [];
         const normalized = remote.map((n) => ({ ...n, content: n.content || '', theme: n.theme || 'default', folder: n.folder || 'Personal', pinned: !!n.pinned, starred: !!n.starred, archived: !!n.archived, trashed: !!n.trashed, synced: true, localOnly: false, updated_at: n.updated_at || n.created_at || new Date().toISOString() }));
-        const localOnly = (Array.isArray(local) ? local : []).filter((n) => n.localOnly);
+        const localOnly = local.filter((n) => n.localOnly);
         if (active) {
           setNotes([...localOnly, ...normalized]);
           setSyncStatus(localOnly.length ? { state: 'local', message: `${localOnly.length} local draft${localOnly.length > 1 ? 's' : ''}` } : { state: 'synced', message: 'All notes synced' });
@@ -247,9 +328,8 @@ export function NotesPage() {
       } catch (err) {
         if (err.status === 401 || err.status === 403) { clearSession(); logout(); return; }
         if (active) {
-          const localNotes = Array.isArray(local) ? local : [];
-          setNotes(localNotes);
-          setSyncStatus({ state: 'local', message: localNotes.some((n) => n.localOnly) ? 'Working locally' : 'Local workspace' });
+          setNotes(local);
+          setSyncStatus({ state: 'local', message: local.some((n) => n.localOnly) ? 'Working locally' : 'Local workspace' });
         }
       } finally { if (active) setLoading(false); }
     })();
@@ -270,8 +350,12 @@ export function NotesPage() {
     return list;
   }, [notes, query, activeNav]);
   const activeTitle = ({ all: 'All Notes', starred: 'Favorites', archive: 'Archive', trash: 'Trash' }[activeNav]) || (activeNav.startsWith('folder:') ? activeNav.slice(7) : 'Notes');
+  const readerNote = readerId ? notes.find((n) => n.id === readerId) || null : null;
 
   function patchNote(id, patch) { setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...patch, updated_at: new Date().toISOString() } : n))); }
+  function openEditor(note) { setReaderId(null); setEditor({ open: true, note }); }
+  function requestDelete(note) { setReaderId(null); setConfirmDelete(note); }
+  function changeNoteColor(id, color) { patchNote(id, { theme: color }); setNotice('Note color updated.'); }
 
   async function handleSave(payload) {
     setSaving(true); setActionError('');
@@ -474,7 +558,7 @@ export function NotesPage() {
             ) : (
               <div className={viewMode === 'grid' ? 'mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3' : 'mt-6 flex flex-col gap-4'}>
                 {visibleNotes.map((note) => (
-                  <NoteCard key={note.id} note={note} isDark={darkMode} view={viewMode} onEdit={(n) => setEditor({ open: true, note: n })} onDelete={(n) => setConfirmDelete(n)} onTogglePin={() => patchNote(note.id, { pinned: !note.pinned })} onToggleStar={() => patchNote(note.id, { starred: !note.starred })} onDuplicate={duplicateNote} onChangeColor={(id, color) => { patchNote(id, { theme: color }); setNotice('Note color updated.'); }} />
+                  <NoteCard key={note.id} note={note} isDark={darkMode} view={viewMode} onOpen={(n) => setReaderId(n.id)} onEdit={openEditor} onDelete={requestDelete} onTogglePin={() => patchNote(note.id, { pinned: !note.pinned })} onToggleStar={() => patchNote(note.id, { starred: !note.starred })} onDuplicate={duplicateNote} onChangeColor={changeNoteColor} />
                 ))}
               </div>
             )}
@@ -483,6 +567,17 @@ export function NotesPage() {
       </div>
 
       <NoteEditorModal open={editor.open} initial={editor.note} onClose={() => setEditor({ open: false, note: null })} onSave={handleSave} saving={saving} />
+      <NoteReaderModal
+        note={readerNote}
+        isDark={darkMode}
+        onClose={() => setReaderId(null)}
+        onEdit={openEditor}
+        onDelete={requestDelete}
+        onTogglePin={() => readerNote && patchNote(readerNote.id, { pinned: !readerNote.pinned })}
+        onToggleStar={() => readerNote && patchNote(readerNote.id, { starred: !readerNote.starred })}
+        onDuplicate={duplicateNote}
+        onChangeColor={changeNoteColor}
+      />
       <ProfileModal open={showProfile} onClose={() => setShowProfile(false)} profile={profile} onSave={(p) => { const next = { ...p, password: '' }; setProfile(next); updateProfile({ username: next.name, email: next.email, bio: next.bio, avatar: next.avatar, newPassword: p.password || undefined }); setShowProfile(false); setNotice('Profile updated.'); }} onLogout={logout} />
       {confirmDelete && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-label="Delete note">

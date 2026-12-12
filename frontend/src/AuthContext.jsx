@@ -18,8 +18,8 @@ export function AuthProvider({ children }) {
     return api.signup({ username, email, password });
   };
 
-  const googleLogin = async () => {
-    const data = await api.google();
+  const googleLogin = async (profile) => {
+    const data = await api.google(profile);
     saveSession(data.token, data.user);
     setUser(data.user);
     return data;

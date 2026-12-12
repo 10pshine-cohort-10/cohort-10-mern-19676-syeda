@@ -165,16 +165,36 @@ function localLogin({ email, password }) {
   return { token, user: sessionUser, local: true };
 }
 
-function localGoogleAuth() {
+function nameFromEmail(email) {
+  const local = normalizeEmail(email).split('@')[0] || 'Google User';
+  const name = local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+  return name || 'Google User';
+}
+
+function localGoogleAuth({ email, name } = {}) {
+  const normalizedEmail = normalizeEmail(email);
+  if (!normalizedEmail) throw new Error('Choose the Google account email you want to sign in with.');
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) throw new Error('Enter a valid Google account email.');
+
   const users = loadUsers();
-  const email = 'demo.google.user@cloudnotes.local';
-  let user = users.find((u) => normalizeEmail(u.email) === email);
+  let user = users.find((u) => normalizeEmail(u.email) === normalizedEmail);
   if (!user) {
-    user = { id: uid(), username: 'Google Demo User', email, password: makeToken(), provider: 'google-demo', createdAt: new Date().toISOString() };
+    user = {
+      id: uid(),
+      username: String(name || '').trim() || nameFromEmail(normalizedEmail),
+      email: normalizedEmail,
+      password: makeToken(),
+      provider: 'google',
+      createdAt: new Date().toISOString(),
+    };
     users.push(user);
     saveUsers(users);
   }
-  const sessionUser = { id: user.id, username: user.username, email: user.email, provider: 'google-demo', avatar: user.avatar || '', bio: user.bio || '' };
+  const sessionUser = { id: user.id, username: user.username, email: user.email, provider: user.provider || 'google', avatar: user.avatar || '', bio: user.bio || '' };
   const token = makeToken();
   saveSession(token, sessionUser);
   return { token, user: sessionUser, local: true };
@@ -215,7 +235,7 @@ export const api = {
     () => request('/api/auth/login', { method: 'POST', body: { ...payload, email: normalizeEmail(payload.email) } }),
     () => localLogin(payload)
   ),
-  google: () => localGoogleAuth(),
+  google: (profile) => localGoogleAuth(profile),
   forgotPassword: (payload) => withLocalFallback(
     () => request('/api/auth/forgot-password', { method: 'POST', body: { ...payload, email: normalizeEmail(payload.email) } }),
     () => {
