@@ -1,4 +1,4 @@
-﻿const express = require('express');
+const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 const logger = require('./utils/logger');
@@ -23,8 +23,8 @@ function validateRuntimeConfig() {
 
 // Middleware
 app.use(cors());
-app.use(express.json());
 app.use(pinoHttp({ logger }));
+app.use(express.json());
 
 // Health Check Route
 app.get('/', (req, res) => {
