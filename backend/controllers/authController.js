@@ -24,7 +24,7 @@ const signup = async (req, res, next) => {
 
         // Save user to database
         const userId = await User.create(username, email, hashedPassword);
-        
+
         logger.info(`New user registered successfully with ID: ${userId}`);
         res.status(201).json({ success: true, message: 'User registered successfully', userId });
     } catch (error) {
@@ -54,8 +54,12 @@ const login = async (req, res, next) => {
             return res.status(400).json({ success: false, message: 'Invalid email or password' });
         }
 
+        if (!process.env.JWT_SECRET) {
+            throw new Error('JWT_SECRET is not configured');
+        }
+
         // Generate JWT Token (expires in 1 day)
-        const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET || 'secret_key_notes_app', {
+        const token = jwt.sign({ id: user.id, email: user.email }, process.env.JWT_SECRET, {
             expiresIn: '1d'
         });
 
