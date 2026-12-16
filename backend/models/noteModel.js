@@ -1,4 +1,5 @@
 ﻿const db = require('../config/db');
+const logger = require('../utils/logger');
 
 const Note = {
   getAllByUserId: async (userId) => {
@@ -9,6 +10,7 @@ const Note = {
       );
       return rows;
     } catch (error) {
+      logger.error(`Error in Note.getAllByUserId: ${error.message}`);
       const err = new Error('Failed to fetch notes');
       err.cause = error;
       throw err;
@@ -23,6 +25,7 @@ const Note = {
       );
       return result.insertId;
     } catch (error) {
+      logger.error(`Error in Note.create: ${error.message}`);
       const err = new Error('Failed to create note');
       err.cause = error;
       throw err;
@@ -37,6 +40,7 @@ const Note = {
       );
       return result.affectedRows;
     } catch (error) {
+      logger.error(`Error in Note.update: ${error.message}`);
       const err = new Error('Failed to update note');
       err.cause = error;
       throw err;
@@ -51,6 +55,7 @@ const Note = {
       );
       return result.affectedRows;
     } catch (error) {
+      logger.error(`Error in Note.delete: ${error.message}`);
       const err = new Error('Failed to delete note');
       err.cause = error;
       throw err;

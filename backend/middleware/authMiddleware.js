@@ -1,4 +1,5 @@
 ﻿const jwt = require('jsonwebtoken');
+const logger = require('../utils/logger');
 const { getJwtSecret } = require('../utils/security');
 
 const verifyToken = (req, res, next) => {
@@ -10,19 +11,27 @@ const verifyToken = (req, res, next) => {
 
   const token = authHeader.split(' ')[1];
 
-  let decoded;
+  let secret;
   try {
-    decoded = jwt.verify(token, getJwtSecret());
+    secret = getJwtSecret();
   } catch (error) {
-    return res.status(403).json({ success: false, message: 'Invalid or expired token.' });
+    logger.error(`JWT secret configuration error: ${error.message}`);
+    return res.status(500).json({ success: false, message: 'Server configuration error' });
   }
 
-  if (!decoded || decoded.purpose !== 'access' || !decoded.id) {
+  try {
+    const decoded = jwt.verify(token, secret, { algorithms: ['HS256'] });
+
+    if (!decoded || decoded.purpose !== 'access' || !decoded.id) {
+      return res.status(403).json({ success: false, message: 'Invalid or expired token.' });
+    }
+
+    req.user = decoded;
+    return next();
+  } catch (error) {
+    logger.warn(`Auth middleware error: ${error.message}`);
     return res.status(403).json({ success: false, message: 'Invalid or expired token.' });
   }
-
-  req.user = decoded;
-  next();
 };
 
 module.exports = verifyToken;

@@ -1,4 +1,4 @@
-const express = require('express');
+﻿const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
 const logger = require('./utils/logger');
@@ -23,8 +23,15 @@ function validateRuntimeConfig() {
 
 // Middleware
 app.use(cors());
-app.use(pinoHttp({ logger }));
 app.use(express.json());
+
+// Pino HTTP logger middleware (har incoming request ko log karega, Authorization header redact karke)
+app.use(
+  pinoHttp({
+    logger,
+    redact: ['req.headers.authorization'],
+  })
+);
 
 // Health Check Route
 app.get('/', (req, res) => {
