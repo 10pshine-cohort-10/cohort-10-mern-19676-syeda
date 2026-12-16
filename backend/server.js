@@ -5,17 +5,22 @@ const logger = require('./utils/logger');
 const pinoHttp = require('pino-http');
 const pool = require('./config/db'); // Database connection import kar rahe hain taake server start hote hi check ho jaye
 const authRoutes = require('./routes/authRoutes');
+const noteRoutes = require('./routes/noteRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
 // Middleware
 app.use(cors());
-
-// Pino HTTP logger middleware (har incoming request ko log karega)
-app.use(pinoHttp({ logger }));
-
 app.use(express.json());
+
+// Pino HTTP logger middleware (har incoming request ko log karega, Authorization header redact karke)
+app.use(
+  pinoHttp({
+    logger,
+    redact: ['req.headers.authorization'],
+  })
+);
 
 // Test Route (Health Check)
 app.get('/', (req, res) => {
@@ -23,8 +28,9 @@ app.get('/', (req, res) => {
   res.json({ message: 'Notes App Backend is up and running successfully!' });
 });
 
-// Auth Routes
+// Routes
 app.use('/api/auth', authRoutes);
+app.use('/api/notes', noteRoutes);
 
 // Error-handling middleware (after routes, before listen)
 app.use((err, req, res, next) => {
