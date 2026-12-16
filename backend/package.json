@@ -1,4 +1,4 @@
-﻿{
+{
   "name": "backend",
   "version": "1.0.0",
   "description": "Notes App Backend",
@@ -20,7 +20,7 @@
     "pino-pretty": "^13.0.0"
   },
   "devDependencies": {
-    "chai": "^5.1.2",
+    "chai": "^4.4.1",
     "mocha": "^11.1.0",
     "nodemon": "^3.1.9",
     "supertest": "^7.0.0"
